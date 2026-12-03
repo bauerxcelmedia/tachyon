@@ -3,6 +3,17 @@ import { Buffer } from "buffer";
 import { Args, resizeBuffer, getS3File, Config } from "./lib.js";
 import { URLSearchParams } from "url";
 
+function sendOriginError(response: ResponseStream, statusCode: number): void {
+  const stream = awslambda.HttpResponseStream.from(response, {
+    statusCode,
+    headers: statusCode === 404
+      ? { "Content-Type": "text/html" }
+      : { "Content-Type": "text/plain", "Cache-Control": "no-store" },
+  });
+  stream.write(statusCode === 404 ? "File not found." : "Image origin unavailable.");
+  stream.end();
+}
+
 const streamify_handler: StreamifyHandler = async (event, response) => {
   const region = process.env.S3_REGION!;
   const bucket = process.env.S3_BUCKET!;
@@ -33,7 +44,6 @@ const streamify_handler: StreamifyHandler = async (event, response) => {
 
   const originalUrl = `${process.env.DOMAIN}/${key}`;
   let buffer: Buffer | undefined;
-  let fetchResponse: Response | undefined;
 
   try {
     const s3Response = await getS3File(config, key, args);
@@ -43,42 +53,30 @@ const streamify_handler: StreamifyHandler = async (event, response) => {
     buffer = Buffer.from(await s3Response.Body.transformToByteArray());
   } catch (error: any) {
     if (error.Code === "NoSuchKey" || error.Code === "AccessDenied") {
+      const deadline = AbortSignal.timeout(15_000);
       try {
-        fetchResponse = await fetch(originalUrl, {
+        const fetchResponse = await fetch(originalUrl, {
           method: "GET",
+          signal: deadline,
           headers: {
-            "User-Agent": "Aremedia/Tachyon-1.0",
+            "User-Agent": "AreMedia-Tachyon/1.0",
           }
-        })
+        });
         if (!fetchResponse.ok) {
-          throw new Error(`HTTP error! status: ${fetchResponse.status}`);
+          const status = fetchResponse.status;
+          if (status !== 404) console.error("Image origin returned", status);
+          await fetchResponse.body?.cancel();
+          return sendOriginError(response, status === 404 || status === 504 ? status : 502);
         }
         buffer = Buffer.from(await fetchResponse.arrayBuffer());
-        const params = {
-          Bucket: bucket,
-          Key: key,
-          Body: buffer,
-        };
-        const command = new PutObjectCommand(params);
-        const s3Client = new S3Client({ region: region });
-        await s3Client.send(command);
-      } catch (e: any) {
-        if (e.message.includes("404") || fetchResponse?.status === 404) {
-          const metadata = {
-            statusCode: 404,
-            headers: {
-              "Content-Type": "text/html",
-            },
-          };
-          response = awslambda.HttpResponseStream.from(response, metadata);
-          response.write("File not found.");
-          response.end();
-          return;
-        }
-        throw e;
-      } finally {
-        fetchResponse = undefined;
+      } catch {
+        const status = deadline.aborted ? 504 : 502;
+        console.error("Image origin request failed", status);
+        return sendOriginError(response, status);
       }
+      const command = new PutObjectCommand({ Bucket: bucket, Key: key, Body: buffer });
+      const s3Client = new S3Client({ region });
+      await s3Client.send(command);
     } else {
       throw error;
     }
@@ -99,8 +97,8 @@ const streamify_handler: StreamifyHandler = async (event, response) => {
     });
     response.write(data);
     response.end();
-  } catch (e: any) {
-    console.error(e);
+  } catch {
+    console.error("Image processing failed", 500);
     const metadata = {
       statusCode: 500,
       headers: {
