@@ -14,15 +14,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 18.x
+          node-version: 24.x
       - run: npm install
       - run: npx tsc
       - uses: aws-actions/setup-sam@v2
         with:
           use-installer: true
+      # template.yaml targets arm64, so sam build -u runs an arm64 build
+      # container. Register QEMU so it runs on the x86_64 runner.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - run: npm run build
       - run: npm run build-zip
       - uses: softprops/action-gh-release@v1

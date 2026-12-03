@@ -11,9 +11,9 @@ Resources:
           S3_BUCKET: hmn-uploads
           S3_REGION: us-east-1
           DOMAIN: prod.exmaple.com
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       Architectures:
-      - x86_64
+      - arm64
       Events:
         Api:
           Type: Api
