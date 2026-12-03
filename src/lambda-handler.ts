@@ -64,14 +64,15 @@ const streamify_handler: StreamifyHandler = async (event, response) => {
         });
         if (!fetchResponse.ok) {
           const status = fetchResponse.status;
-          if (status !== 404) console.error("Image origin returned", status, key);
+          if (status !== 404) console.error("Image origin returned", status);
           await fetchResponse.body?.cancel();
           return sendOriginError(response, status === 404 || status === 504 ? status : 502);
         }
         buffer = Buffer.from(await fetchResponse.arrayBuffer());
-      } catch (e) {
-        console.error("Image origin request failed", key, e);
-        return sendOriginError(response, deadline.aborted ? 504 : 502);
+      } catch {
+        const status = deadline.aborted ? 504 : 502;
+        console.error("Image origin request failed", status);
+        return sendOriginError(response, status);
       }
       const command = new PutObjectCommand({ Bucket: bucket, Key: key, Body: buffer });
       const s3Client = new S3Client({ region });
@@ -96,8 +97,8 @@ const streamify_handler: StreamifyHandler = async (event, response) => {
     });
     response.write(data);
     response.end();
-  } catch (e: any) {
-    console.error(e);
+  } catch {
+    console.error("Image processing failed", 500);
     const metadata = {
       statusCode: 500,
       headers: {
